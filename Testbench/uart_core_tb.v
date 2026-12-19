@@ -4,7 +4,7 @@
 // Engineer: Bhuvika
 // Module Name: UART_Core_tb
 // Description:
-// Testbench for UART Core
+// Self-checking testbench for UART Core
 // Loopback Test:
 // TX -----> RX
 //////////////////////////////////////////////////////////////////////////////////
@@ -13,6 +13,7 @@ module UART_Core_tb;
 // PARAMETERS
 parameter DATA_WIDTH = 8;
 parameter CLK_FREQ   = 100_000_000;
+localparam [2:0] BITS_8 = 3'd0;   // data_bits is 3 bits wide: 0 selects 8 bits
 // TESTBENCH SIGNALS
 reg clk;
 reg reset;
@@ -30,13 +31,44 @@ wire [DATA_WIDTH-1:0] rx_data;
 wire rx_done;
 wire parity_error;
 wire framing_error;
+
+integer errors;
+integer checks;
+integer waited;
+integer limit;
+reg ok;
+
+// Baud rate for each baud_sel value
+function integer baud_of;
+    input [2:0] sel;
+    case(sel)
+        3'd0: baud_of = 9600;
+        3'd1: baud_of = 19200;
+        3'd2: baud_of = 38400;
+        3'd3: baud_of = 57600;
+        3'd4: baud_of = 115200;
+        3'd5: baud_of = 230400;
+        3'd6: baud_of = 460800;
+        default: baud_of = 921600;
+    endcase
+endfunction
+
+task finish_test;
+begin
+    $display("-------------------------------------------");
+    if(errors == 0)
+        $display("ALL TESTS PASSED (%0d checks)", checks);
+    else
+        $display("TESTS FAILED (%0d of %0d checks)", errors, checks);
+    $finish;
+end
+endtask
+
 // LOOPBACK CONNECTION
 assign rx = tx;
 // CLOCK GENERATION (100 MHz)
-always
-begin
-    #5 clk = ~clk;
-end
+initial clk = 1'b0;
+always #5 clk = ~clk;
 // UART CORE
 UART_Core
 #(
@@ -62,146 +94,76 @@ DUT
     .parity_error(parity_error),
     .framing_error(framing_error)
 );
+
+// Send one byte and wait for it, giving up after 15 bit periods
+task loopback;
+    input [7:0] payload;
+    input [2:0] cfg_data_bits;
+    input [1:0] cfg_parity_type;
+    input cfg_stop_bits;
+    reg [7:0] expected;
+begin
+    expected = (cfg_data_bits == BITS_8) ? payload
+                                         : payload & (8'hFF >> (8 - cfg_data_bits));
+    limit    = (CLK_FREQ / baud_of(baud_sel)) * 15;
+    waited   = 0;
+    @(negedge clk);
+    data_bits   = cfg_data_bits;
+    parity_type = cfg_parity_type;
+    stop_bits   = cfg_stop_bits;
+    tx_data     = payload;
+    tx_start    = 1'b1;
+    @(negedge clk);
+    tx_start = 1'b0;
+    tx_data  = ~payload;       // Must not affect the frame in progress
+    while(!rx_done && waited < limit)
+    begin
+        @(negedge clk);
+        waited = waited + 1;
+    end
+    ok = (rx_done === 1'b1 && rx_data === expected &&
+          parity_error === 1'b0 && framing_error === 1'b0);
+    checks = checks + 1;
+    if(!ok) errors = errors + 1;
+    $display("%0s baud=%0d data_bits=%0d parity=%b two_stop=%b sent=%h got=%h done=%b pe=%b fe=%b",
+             ok ? "PASS" : "FAIL", baud_of(baud_sel), cfg_data_bits, cfg_parity_type,
+             cfg_stop_bits, expected, rx_data, rx_done, parity_error, framing_error);
+end
+endtask
+
+integer b;
+
 // TEST SEQUENCE
 initial
 begin
-    // Initialize Signals
-    clk = 1'b0;
-    reset = 1'b1;
-    baud_sel = 3'd4;          // 115200 Baud
-    data_bits   = 3'd8;       // 8 Data Bits
-    parity_type = 2'b00;      // No Parity
-    stop_bits   = 1'b0;       // 1 Stop Bit
-    tx_start = 1'b0;
-    tx_data  = 8'h00;
-    // Apply Reset
-    #100;
-    reset = 1'b0;
-    #100;
-    
-    // Test 1
-    // Baud Rate : 115200
-    // Data Bits : 8
-    // Parity    : None
-    // Stop Bits : 1
-    // Data      : 0x55
-    tx_data = 8'h55;
-    tx_start = 1'b1;
-    //@(posedge clk);
-    #50;
-    tx_start = 1'b0;
-    // Wait for Complete Reception
-    wait(rx_done == 1'b1);
-    // Display Results
-    $display("-------------------------------------------");
-    $display("UART LOOPBACK TEST");
-    $display("-------------------------------------------");
-    $display("Transmitted Data = %h", tx_data);
-    $display("Received Data    = %h", rx_data);
-    $display("Parity Error     = %b", parity_error);
-    $display("Framing Error    = %b", framing_error);
-    $display("-------------------------------------------");
-    // Compare Results
-    if(rx_data == tx_data &&
-       parity_error == 1'b0 &&
-       framing_error == 1'b0)
-    begin
-        $display("TEST 1 PASSED");
-    end
-    else
-    begin
-        $display("TEST 1 FAILED");
-    end
-    // Wait Before Next Test
-    #10000;///here
-        //////////////////////////////////////////////////////////
-    // Test 2
-    //
-    // Baud Rate : 115200
-    // Data Bits : 8
-    // Parity    : Even
-    // Stop Bits : 1
-    // Data      : 0xA5
-    //////////////////////////////////////////////////////////
-
-    data_bits   = 3'd8;
-    parity_type = 2'b01;      // Even Parity
+    errors      = 0;
+    checks      = 0;
+    reset       = 1'b1;
+    baud_sel    = 3'd4;          // 115200 Baud
+    data_bits   = BITS_8;
+    parity_type = 2'b00;
     stop_bits   = 1'b0;
+    tx_start    = 1'b0;
+    tx_data     = 8'h00;
+    repeat(10) @(negedge clk);
+    reset = 1'b0;
 
-    tx_data  = 8'hA5;
+    // 8N1, 8E1, 8O2, then shorter frames
+    loopback(8'h55, BITS_8, 2'b00, 1'b0);
+    loopback(8'hA5, BITS_8, 2'b01, 1'b0);
+    loopback(8'h3C, BITS_8, 2'b10, 1'b1);
+    loopback(8'hFF, BITS_8, 2'b00, 1'b0);
+    loopback(8'h01, 3'd5,   2'b00, 1'b0);
+    loopback(8'h2A, 3'd6,   2'b01, 1'b0);
+    loopback(8'h55, 3'd7,   2'b10, 1'b1);
 
-    tx_start = 1'b1;
-    //@(posedge clk);
-    #50;
-    tx_start = 1'b0;
-
-    wait(rx_done == 1'b1);
-
-    $display("-------------------------------------------");
-    $display("TEST 2");
-    $display("Transmitted Data = %h", tx_data);
-    $display("Received Data    = %h", rx_data);
-    $display("Parity Error     = %b", parity_error);
-    $display("Framing Error    = %b", framing_error);
-
-    if(rx_data == tx_data &&
-       parity_error == 1'b0 &&
-       framing_error == 1'b0)
-        $display("TEST 2 PASSED");
-    else
-        $display("TEST 2 FAILED");
-
-    #10000;
-
-    //////////////////////////////////////////////////////////
-    // Test 3
-    //
-    // Baud Rate : 115200
-    // Data Bits : 8
-    // Parity    : Odd
-    // Stop Bits : 2
-    // Data      : 0x3C
-    //////////////////////////////////////////////////////////
-
-    data_bits   = 3'd8;
-    parity_type = 2'b10;      // Odd Parity
-    stop_bits   = 1'b1;       // 2 Stop Bits
-
-    tx_data = 8'h3C;
-
-    tx_start = 1'b1;
-    //@(posedge clk);
-    #50;
-    tx_start = 1'b0;
-
-    wait(rx_done == 1'b1);
-
-    $display("-------------------------------------------");
-    $display("TEST 3");
-    $display("Transmitted Data = %h", tx_data);
-    $display("Received Data    = %h", rx_data);
-    $display("Parity Error     = %b", parity_error);
-    $display("Framing Error    = %b", framing_error);
-
-    if(rx_data == tx_data &&
-       parity_error == 1'b0 &&
-       framing_error == 1'b0)
-        $display("TEST 3 PASSED");
-    else
-        $display("TEST 3 FAILED");
-
-    //////////////////////////////////////////////////////////
-    // End Simulation
-    //////////////////////////////////////////////////////////
-
-    #10000;
-
-    $display("-------------------------------------------");
-    $display("ALL UART CORE TESTS COMPLETED");
-    $display("-------------------------------------------");
-
-    $stop;
-
+    // Every baud rate, changed without a reset
+    for(b = 0; b < 8; b = b + 1)
+    begin
+        baud_sel = b[2:0];
+        loopback(8'h96, BITS_8, 2'b00, 1'b0);
+        loopback(8'h5B, BITS_8, 2'b10, 1'b1);
+    end
+    finish_test;
 end
-
 endmodule
