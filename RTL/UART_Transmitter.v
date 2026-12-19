@@ -38,6 +38,10 @@ reg [3:0] data_length;// Current number of data bits
 reg [4:0] frame_length;// Total frame length
 reg parity_enable;
 reg parity_bit;
+reg [3:0] data_length_latched;
+reg [4:0] frame_length_latched;
+reg parity_enable_latched;
+reg parity_bit_latched;
 // DATA LENGTH DECODER
 always @(*) begin
     case(data_bits)
@@ -115,6 +119,10 @@ always @(posedge clk) begin
         busy        <= 1'b0;
         shift_reg   <= {DATA_WIDTH{1'b0}};
         frame_count <= 5'd0;
+        data_length_latched  <= 4'd8;
+        frame_length_latched <= 5'd10;
+        parity_enable_latched <= 1'b0;
+        parity_bit_latched    <= 1'b0;
     end
     else
     begin
@@ -128,6 +136,10 @@ always @(posedge clk) begin
             begin
                 shift_reg <= tx_data;
                 frame_count <= 5'd0;
+                data_length_latched   <= data_length;
+                frame_length_latched  <= frame_length;
+                parity_enable_latched <= parity_enable;
+                parity_bit_latched    <= parity_bit;
                 busy <= 1'b1;
                 state <= TRANSMIT;
             end
@@ -142,22 +154,22 @@ always @(posedge clk) begin
                     tx <= 1'b0;
                     frame_count <= frame_count + 1'b1;
                 end
-                else if(frame_count <= data_length)// DATA BITS
+                else if(frame_count <= data_length_latched)// DATA BITS
                 begin
                     tx <= shift_reg[0];
                     shift_reg <= shift_reg >> 1;
                     frame_count <= frame_count + 1'b1;
                 end
-                else if(parity_enable &&
-                        frame_count == (data_length + 1))// PARITY BIT
+                else if(parity_enable_latched &&
+                        frame_count == (data_length_latched + 1))// PARITY BIT
                 begin
-                    tx <= parity_bit;
+                    tx <= parity_bit_latched;
                     frame_count <= frame_count + 1'b1;
                 end
-                else if(frame_count >= (data_length + 1 + parity_enable))// STOP BIT(S)
+                else if(frame_count >= (data_length_latched + 1 + parity_enable_latched))// STOP BIT(S)
                 begin
                     tx <= 1'b1;
-                    if(frame_count == frame_length-1) // LAST STOP BIT
+                    if(frame_count == frame_length_latched-1) // LAST STOP BIT
                     begin
                         state <= IDLE;
                         busy <= 1'b0;

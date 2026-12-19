@@ -51,6 +51,10 @@ reg [4:0] frame_length;
 reg parity_enable;
 reg received_parity;
 reg calculated_parity;
+reg [3:0] data_length_latched;
+reg [4:0] frame_length_latched;
+reg parity_enable_latched;
+reg [1:0] parity_type_latched;
 
 //================ RX Synchronizer =================//
 
@@ -119,6 +123,10 @@ begin
 
         received_parity  <= 1'b0;
         calculated_parity<= 1'b0;
+        data_length_latched  <= 4'd8;
+        frame_length_latched <= 5'd10;
+        parity_enable_latched <= 1'b0;
+        parity_type_latched   <= 2'b00;
     end
 
     else
@@ -148,6 +156,11 @@ begin
             begin
                 state <= RECEIVE;
                 busy  <= 1'b1;
+                shift_reg <= {DATA_WIDTH{1'b0}};
+                data_length_latched   <= data_length;
+                frame_length_latched  <= frame_length;
+                parity_enable_latched <= parity_enable;
+                parity_type_latched   <= parity_type;
             end
 
         end
@@ -199,7 +212,7 @@ begin
                 // RECEIVE DATA
                 //--------------------------------------------------
 
-                else if(frame_count <= data_length)
+                else if(frame_count <= data_length_latched)
                 begin
 
                     if(sample_count == 15)
@@ -221,7 +234,7 @@ begin
                 // RECEIVE PARITY
                 //--------------------------------------------------
 
-                else if(parity_enable && (frame_count == (data_length + 1)))
+                else if(parity_enable_latched && (frame_count == (data_length_latched + 1)))
                 begin
                     if(sample_count == 15)
                     begin
@@ -239,7 +252,7 @@ begin
                 // STOP BIT(S)
                 //--------------------------------------------------
 
-                else if(frame_count >= (data_length + 1 + parity_enable))
+                else if(frame_count >= (data_length_latched + 1 + parity_enable_latched))
                 begin
                     if(sample_count == 15)
                     begin
@@ -247,15 +260,15 @@ begin
                         if(rx_sync2 != 1'b1)
                             framing_error <= 1'b1;
 
-                        if(frame_count == (frame_length - 1))
+                        if(frame_count == (frame_length_latched - 1))
                         begin
 
-                            if(parity_enable)
+                            if(parity_enable_latched)
                             begin
-                                case(parity_type)
+                                case(parity_type_latched)
                                     2'b01:
                                     begin
-                                        case(data_length)
+                                        case(data_length_latched)
                                             4'd5: calculated_parity = ^shift_reg[4:0];
                                             4'd6: calculated_parity = ^shift_reg[5:0];
                                             4'd7: calculated_parity = ^shift_reg[6:0];
@@ -265,7 +278,7 @@ begin
 
                                     2'b10:
                                     begin
-                                        case(data_length)
+                                        case(data_length_latched)
                                             4'd5: calculated_parity = ~(^shift_reg[4:0]);
                                             4'd6: calculated_parity = ~(^shift_reg[5:0]);
                                             4'd7: calculated_parity = ~(^shift_reg[6:0]);

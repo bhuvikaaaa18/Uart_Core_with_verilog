@@ -25,10 +25,11 @@ module Baud_Rate_Generator #(
     //----------------------------------------------------------
     reg [2:0]  baud_sel_prev;
     reg [31:0] baud_rate;
-    reg [31:0] baud_divider;
-    reg [31:0] oversample_divider;
-    reg [31:0] baud_count;
-    reg [31:0] oversample_count;
+    reg [31:0] sample_rate;
+    reg [31:0] baud_acc;
+    reg [31:0] sample_acc;
+    wire [31:0] baud_next   = baud_acc   + baud_rate;
+    wire [31:0] sample_next = sample_acc + sample_rate;
     //----------------------------------------------------------
     // Baud Rate Selection
     //----------------------------------------------------------
@@ -46,27 +47,31 @@ module Baud_Rate_Generator #(
         endcase
     end
     //----------------------------------------------------------
-    // Divider Calculation
+    // Tick Generation (fractional accumulator)
+    // Each clock adds the wanted tick rate. When the sum reaches
+    // CLK_FREQ a tick is issued and the remainder is kept, so the
+    // average rate is exact and each tick is at most 1 clock off.
+    // Requires CLK_FREQ >= highest baud rate * OVERSAMPLE.
     //----------------------------------------------------------
     always @(*) begin
-        baud_divider       = CLK_FREQ / baud_rate;
-        oversample_divider = CLK_FREQ / (baud_rate * OVERSAMPLE);
+        sample_rate = baud_rate * OVERSAMPLE;
     end
     //----------------------------------------------------------
-    // Counter & Tick Generation
+    // Accumulators & Tick Outputs
     //----------------------------------------------------------
     always @(posedge clk) begin
         if (reset) begin
             baud_sel_prev <= baud_sel;
-            baud_count        <= 32'd0;
-            oversample_count  <= 32'd0;
+            baud_acc          <= 32'd0;
+            sample_acc        <= 32'd0;
             baud_tick         <= 1'b0;
             sample_tick       <= 1'b0;
         end
-        // Restart counters if baud rate changes
+        // Restart accumulators if baud rate changes
         else if (baud_sel != baud_sel_prev) begin
-            baud_count        <= 32'd0;
-            oversample_count  <= 32'd0;
+            baud_sel_prev     <= baud_sel;
+            baud_acc          <= 32'd0;
+            sample_acc        <= 32'd0;
             baud_tick         <= 1'b0;
             sample_tick       <= 1'b0;
         end
@@ -74,24 +79,24 @@ module Baud_Rate_Generator #(
             //----------------------------
             // Baud Tick Generator (1x)
             //----------------------------
-            if (baud_count == baud_divider - 1) begin
-                baud_count <= 32'd0;
-                baud_tick  <= 1'b1;
+            if (baud_next >= CLK_FREQ) begin
+                baud_acc  <= baud_next - CLK_FREQ;
+                baud_tick <= 1'b1;
             end
             else begin
-                baud_count <= baud_count + 1'b1;
-                baud_tick  <= 1'b0;
+                baud_acc  <= baud_next;
+                baud_tick <= 1'b0;
             end
             //----------------------------
             // Sample Tick Generator (16x)
             //----------------------------
-            if (oversample_count == oversample_divider - 1) begin
-                oversample_count <= 32'd0;
-                sample_tick      <= 1'b1;
+            if (sample_next >= CLK_FREQ) begin
+                sample_acc  <= sample_next - CLK_FREQ;
+                sample_tick <= 1'b1;
             end
             else begin
-                oversample_count <= oversample_count + 1'b1;
-                sample_tick      <= 1'b0;
+                sample_acc  <= sample_next;
+                sample_tick <= 1'b0;
             end
         end
     end
